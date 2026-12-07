@@ -1,56 +1,60 @@
-import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
-import 'react-native-reanimated';
+import { useEffect } from "react";
+import { ActivityIndicator } from "react-native";
+import { Stack } from "expo-router";
+import { Provider } from "react-redux";
+import { store, useAppDispatch, useAppSelector } from "../src/store";
+import { signedIn, signedOut } from "../src/authSlice";
+import { api } from "../src/api";
+import type { User } from "../src/api";
+import { loadToken, clearToken } from "../src/session";
 
-import { useColorScheme } from '@/components/useColorScheme';
-
-export {
-  // Catch any errors thrown by the Layout component.
-  ErrorBoundary,
-} from 'expo-router';
-
-export const unstable_settings = {
-  // Ensure that reloading on `/modal` keeps a back button present.
-  anchor: '(tabs)',
-};
-
-// Prevent the splash screen from auto-hiding before asset loading is complete.
-SplashScreen.preventAutoHideAsync();
-
-export default function RootLayout() {
-  const [loaded, error] = useFonts({
-    SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
-  });
-
-  // Expo Router uses Error Boundaries to catch errors in the navigation tree.
-  useEffect(() => {
-    if (error) throw error;
-  }, [error]);
+function Navigation() {
+  const dispatch = useAppDispatch();
+  const { ready, token } = useAppSelector((s) => s.auth);
 
   useEffect(() => {
-    if (loaded) {
-      SplashScreen.hideAsync();
+    let active = true;
+    async function restore() {
+      try {
+        const saved = await loadToken();
+        if (!saved) {
+          if (active) dispatch(signedOut());
+          return;
+        }
+        const user = await api<User>("/api/auth/me", "GET", undefined, saved);
+        if (active) dispatch(signedIn({ token: saved, user }));
+      } catch {
+        try {
+          await clearToken();
+        } finally {
+          if (active) dispatch(signedOut());
+        }
+      }
     }
-  }, [loaded]);
+    void restore().catch(console.warn);
+    return () => {
+      active = false;
+    };
+  }, [dispatch]);
 
-  if (!loaded) {
-    return null;
-  }
-
-  return <RootLayoutNav />;
-}
-
-function RootLayoutNav() {
-  const colorScheme = useColorScheme();
+  if (!ready) return <ActivityIndicator size="large" />;
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
-      </Stack>
-    </ThemeProvider>
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={!token}>
+        <Stack.Screen name="(auth)" />
+      </Stack.Protected>
+      <Stack.Protected guard={!!token}>
+        <Stack.Screen name="(private)" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <Provider store={store}>
+      <Navigation />
+    </Provider>
   );
 }
